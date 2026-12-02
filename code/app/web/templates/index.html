@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Telegram Forwarder — Enterprise Dashboard v0.6.0</title>
+    <style>
+        :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --accent: #38bdf8; --border: #334155; --success: #22c55e; --danger: #ef4444; }
+        body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 24px; }
+        h1 { margin: 0; font-size: 24px; color: var(--accent); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 32px; }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 20px; text-align: center; }
+        .card .num { font-size: 32px; font-weight: bold; margin-top: 8px; color: var(--accent); }
+        table { width: 100%; border-collapse: collapse; background: var(--card); border-radius: 8px; overflow: hidden; margin-bottom: 32px; }
+        th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+        th { background: #090d16; color: var(--accent); font-size: 14px; text-transform: uppercase; }
+        .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
+        .badge-active { background: rgba(34, 197, 94, 0.2); color: var(--success); }
+        .badge-paused { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+        .btn { padding: 8px 16px; border-radius: 4px; border: none; font-weight: bold; cursor: pointer; text-decoration: none; display: inline-block; }
+        .btn-primary { background: var(--accent); color: #000; }
+        .btn-toggle { background: var(--border); color: var(--text); }
+        .btn-toggle:hover { background: var(--accent); color: #000; }
+        .btn-logout { background: var(--danger); color: #fff; }
+        .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+        .form-box { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 32px; display: none; }
+        .form-box form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; }
+        input, select { padding: 10px; border-radius: 4px; border: 1px solid var(--border); background: #0f172a; color: #fff; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>⚡ Telegram Forwarder — Enterprise v0.6.0</h1>
+            <div>
+                <a href="/api/v1/logs/export" class="btn btn-primary" style="margin-right:8px;">📥 Export CSV Logs</a>
+                <a href="/logout" class="btn btn-logout">Logout</a>
+            </div>
+        </header>
+
+        <div class="grid">
+            <div class="card"><div>Active Rules</div><div class="num" id="stat-rules">{{ stats.rules }}</div></div>
+            <div class="card"><div>Registered Channels</div><div class="num" id="stat-chats">{{ stats.chats }}</div></div>
+            <div class="card"><div>Total Forwarded</div><div class="num" id="stat-fw">{{ stats.forwarded }}</div></div>
+            <div class="card"><div>Duplicates Blocked</div><div class="num" id="stat-dupes">{{ stats.duplicates }}</div></div>
+            <div class="card"><div>Pending Queue</div><div class="num" id="stat-pending">{{ stats.pending }}</div></div>
+        </div>
+
+        <div class="section-header">
+            <h2>Forwarding Rules</h2>
+            <button class="btn btn-primary" onclick="toggleForm()">+ Create New Rule</button>
+        </div>
+
+        <div class="form-box" id="ruleFormBox">
+            <h3>Web Rule Builder</h3>
+            <form action="/api/v1/rules/create" method="POST">
+                <div>
+                    <label>Rule Name</label><br>
+                    <input type="text" name="name" placeholder="e.g. News -> VIP" required />
+                </div>
+                <div>
+                    <label>Source Chat ID</label><br>
+                    <select name="src_chat_id" required>
+                        {% for c in chats %}
+                        <option value="{{ c.id }}">{{ c.title or 'Chat #' ~ c.id }} (DB ID {{ c.id }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label>Destination Chat ID</label><br>
+                    <select name="dst_chat_id" required>
+                        {% for c in chats %}
+                        <option value="{{ c.id }}">{{ c.title or 'Chat #' ~ c.id }} (DB ID {{ c.id }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label>Mode</label><br>
+                    <select name="mode">
+                        <option value="copy">Copy Message</option>
+                        <option value="forward">Forward Message</option>
+                    </select>
+                </div>
+                <div>
+                    <label>Delay (Seconds)</label><br>
+                    <input type="number" name="delay_seconds" value="0" min="0" />
+                </div>
+                <div>
+                    <button type="submit" class="btn btn-primary" style="width:100%;">Save Rule</button>
+                </div>
+            </form>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th><th>Name</th><th>Status</th><th>Mode</th><th>Delay</th><th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in rules %}
+                <tr>
+                    <td>#{{ r.id }}</td>
+                    <td>{{ r.name }}</td>
+                    <td><span class="badge {{ 'badge-active' if r.enabled else 'badge-paused' }}">{{ 'ACTIVE' if r.enabled else 'PAUSED' }}</span></td>
+                    <td>{{ r.mode.upper() }}</td>
+                    <td>{{ r.delay_seconds }}s</td>
+                    <td>
+                        <button class="btn btn-toggle" onclick="toggleRule({{ r.id }})">Toggle Status</button>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" style="text-align:center;">No rules found. Click "+ Create New Rule" above to create one.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        <div class="section-header">
+            <h2>Recent Forwarding Activity Logs</h2>
+            <a href="/api/v1/logs/export" style="color:var(--accent); font-size:14px; text-decoration:none;">Download Full CSV</a>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>Log ID</th><th>Rule ID</th><th>Status</th><th>Source Chat</th><th>Dest Chat</th><th>Latency</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for l in logs %}
+                <tr>
+                    <td>#{{ l.id }}</td>
+                    <td>Rule #{{ l.rule_id }}</td>
+                    <td><span class="badge {{ 'badge-active' if l.status == 'success' else 'badge-paused' }}">{{ l.status.upper() }}</span></td>
+                    <td><code>{{ l.src_chat_id }}</code></td>
+                    <td><code>{{ l.dst_chat_id }}</code></td>
+                    <td>{{ l.latency_ms or 0 }}ms</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" style="text-align:center;">No log activity registered yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        function toggleForm() {
+            const box = document.getElementById('ruleFormBox');
+            box.style.display = box.style.display === 'block' ? 'none' : 'block';
+        }
+        async function toggleRule(id) {
+            await fetch('/api/v1/rules/' + id + '/toggle', { method: 'POST' });
+            location.reload();
+        }
+    </script>
+</body>
+</html>
